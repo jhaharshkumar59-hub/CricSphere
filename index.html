@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>CricSphere - Gully Scorer & Live Scores</title>
+  <meta name="theme-color" content="#0f172a" />
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-light: #334155;
+      --accent: #22c55e;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+      --info: #3b82f6;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding-bottom: 76px; }
+    header {
+      background: #020617;
+      padding: 14px 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #1e293b;
+      position: sticky;
+      top: 0;
+      z-index: 10;
+    }
+    header h1 { font-size: 1.15rem; font-weight: 800; letter-spacing: 0.4px; color: var(--accent); }
+    .badge { font-size: 0.72rem; background: var(--card); padding: 4px 8px; border-radius: 99px; color: var(--muted); }
+    .container { padding: 14px; max-width: 540px; margin: 0 auto; }
+    .card { background: var(--card); border-radius: 14px; padding: 14px; margin-bottom: 12px; border: 1px solid #334155; }
+    .row { display: flex; gap: 10px; align-items: center; }
+    .col { flex: 1; }
+    label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 4px; }
+    input[type="text"], input[type="number"] {
+      width: 100%; padding: 10px; border-radius: 8px; border: 1px solid #475569;
+      background: var(--bg); color: var(--text); font-size: 0.95rem;
+    }
+    .toggle-row { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 0.88rem; }
+    .btn {
+      width: 100%; padding: 12px; border: none; border-radius: 10px; font-weight: 700;
+      font-size: 0.95rem; cursor: pointer; color: #fff; transition: transform 0.08s;
+    }
+    .btn:active { transform: scale(0.97); }
+    .btn-primary { background: var(--accent); color: #052e16; }
+    .btn-secondary { background: var(--card-light); }
+    .scoreboard {
+      background: linear-gradient(135deg, #064e3b, #0f172a);
+      border: 1px solid #10b981;
+      text-align: center;
+      padding: 18px 14px;
+    }
+    .team-title { font-size: 0.9rem; color: #a7f3d0; text-transform: uppercase; letter-spacing: 1px; }
+    .big-score { font-size: 2.7rem; font-weight: 900; margin: 4px 0; }
+    .sub-stats { display: flex; justify-content: space-around; font-size: 0.88rem; color: #d1fae5; margin-top: 8px; }
+    .target-banner {
+      margin-top: 10px; padding: 6px 10px; background: rgba(0,0,0,0.35);
+      border-radius: 8px; font-size: 0.85rem; color: #fde047; font-weight: 600;
+    }
+    .this-over { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-height: 34px; }
+    .ball-pill {
+      min-width: 30px; height: 30px; padding: 0 6px; border-radius: 50%;
+      background: var(--card-light); display: inline-flex; align-items: center;
+      justify-content: center; font-size: 0.78rem; font-weight: 700;
+    }
+    .ball-4 { background: var(--info); }
+    .ball-6 { background: var(--accent); color: #052e16; }
+    .ball-w { background: var(--danger); }
+    .ball-ex { background: var(--warn); color: #1c1917; }
+    .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+    .key-btn {
+      padding: 16px 8px; border-radius: 12px; border: 1px solid #475569;
+      background: var(--card-light); color: var(--text); font-size: 1.15rem; font-weight: 800; cursor: pointer;
+    }
+    .key-btn:active { background: #475569; }
+    .key-4 { border-color: var(--info); color: #93c5fd; }
+    .key-6 { border-color: var(--accent); color: #86efac; }
+    .key-out { background: var(--danger); border-color: var(--danger); color: #fff; }
+    .key-ex { background: #422006; border-color: var(--warn); color: #fde047; font-size: 0.95rem; }
+    .bottom-nav {
+      position: fixed; bottom: 0; left: 0; right: 0; background: #020617;
+      border-top: 1px solid #1e293b; display: flex; height: 64px; z-index: 20;
+    }
+    .nav-btn {
+      flex: 1; background: none; border: none; color: var(--muted);
+      font-size: 0.82rem; font-weight: 700; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 4px; cursor: pointer;
+    }
+    .nav-btn.active { color: var(--accent); }
+    .hidden { display: none !important; }
+    .match-card { border-left: 4px solid var(--accent); }
+    .live-dot { display: inline-block; width: 8px; height: 8px; background: var(--danger); border-radius: 50%; margin-right: 5px; }
+    .history-item { padding: 10px 0; border-bottom: 1px solid #334155; font-size: 0.86rem; }
+    .history-item:last-child { border-bottom: none; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>🏏 CricSphere</h1>
+  <span class="badge">Offline Ready</span>
+</header>
+
+<!-- TAB 1: GULLY SCORER -->
+<div id="tab-scorer" class="container">
+  <div id="setupPanel" class="card">
+    <h3 style="margin-bottom: 10px;">New Gully Match</h3>
+    <div class="row" style="margin-bottom: 10px;">
+      <div class="col">
+        <label>Batting 1st Team</label>
+        <input type="text" id="teamAInput" value="Patna Strikers" />
+      </div>
+      <div class="col">
+        <label>Bowling 1st Team</label>
+        <input type="text" id="teamBInput" value="Ganga XI" />
+      </div>
+    </div>
+    <div class="row">
+      <div class="col">
+        <label>Total Overs</label>
+        <input type="number" id="oversInput" value="6" min="1" max="50" />
+      </div>
+      <div class="col">
+        <label>Players per Team</label>
+        <input type="number" id="playersInput" value="7" min="2" max="11" />
+      </div>
+    </div>
+    <div class="toggle-row">
+      <span>Last-Man Batting Allowed</span>
+      <input type="checkbox" id="lastManInput" checked style="width:20px; height:20px;" />
+    </div>
+    <button class="btn btn-primary" style="margin-top: 14px;" onclick="startMatch()">Start Match</button>
+  </div>
+
+  <div id="matchPanel" class="hidden">
+    <div class="card scoreboard">
+      <div class="team-title" id="battingTeamLabel">TEAM A • 1ST INNINGS</div>
+      <div class="big-score" id="scoreDisplay">0/0</div>
+      <div class="sub-stats">
+        <span>Overs: <strong id="oversDisplay">0.0</strong> / <span id="maxOversDisplay">6</span></span>
+        <span>CRR: <strong id="crrDisplay">0.00</strong></span>
+        <span>Extras: <strong id="extrasDisplay">0</strong></span>
+      </div>
+      <div id="targetBanner" class="target-banner hidden"></div>
+    </div>
+
+    <div class="card">
+      <label>This Over</label>
+      <div class="this-over" id="thisOverDisplay"></div>
+    </div>
+
+    <div class="keypad">
+      <button class="key-btn" onclick="recordBall(0, 'legal')">0</button>
+      <button class="key-btn" onclick="recordBall(1, 'legal')">1</button>
+      <button class="key-btn" onclick="recordBall(2, 'legal')">2</button>
+      <button class="key-btn" onclick="recordBall(3, 'legal')">3</button>
+      <button class="key-btn key-4" onclick="recordBall(4, 'legal')">4</button>
+      <button class="key-btn key-6" onclick="recordBall(6, 'legal')">6</button>
+      <button class="key-btn key-ex" onclick="recordBall(1, 'WD')">WD (+1)</button>
+      <button class="key-btn key-ex" onclick="recordBall(1, 'NB')">NB (+1)</button>
+      <button class="key-btn key-ex" onclick="recordBall(1, 'BYE')">BYE (+1)</button>
+      <button class="key-btn key-out" onclick="recordBall(0, 'OUT')">OUT</button>
+      <button class="key-btn" style="font-size:0.9rem;" onclick="undoLastBall()">↩ Undo</button>
+      <button class="key-btn" style="font-size:0.85rem; color:#fda4af;" onclick="endInningsManual()">End Inn.</button>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top: 14px;">
+    <div class="row" style="justify-content: space-between; margin-bottom: 6px;">
+      <h4>Saved Gully Matches</h4>
+      <button onclick="clearHistory()" style="background:none; border:none; color:var(--danger); font-size:0.78rem;">Clear</button>
+    </div>
+    <div id="historyList"><span style="color:var(--muted); font-size:0.85rem;">No completed matches saved yet.</span></div>
+  </div>
+</div>
+
+<!-- TAB 2: LIVE SCORES -->
+<div id="tab-live" class="container hidden">
+  <div class="card">
+    <div class="row" style="justify-content: space-between;">
+      <h3>Live International & IPL</h3>
+      <button class="btn-secondary" style="padding:6px 10px; border-radius:8px; border:none; color:#fff; font-size:0.8rem;" onclick="fetchLiveScores()">↻ Refresh</button>
+    </div>
+    <div style="margin-top: 10px;">
+      <label>CricketData.org Free API Key (Optional for live feed)</label>
+      <div class="row">
+        <input type="text" id="apiKeyInput" placeholder="Paste free key from cricketdata.org" />
+        <button class="btn btn-primary" style="width:auto; padding:10px 14px;" onclick="saveApiKey()">Save</button>
+      </div>
+    </div>
+  </div>
+  <div id="liveMatchesContainer"></div>
+</div>
+
+<!-- Bottom Navigation -->
+<nav class="bottom-nav">
+  <button class="nav-btn active" id="nav-scorer" onclick="switchTab('scorer')">
+    <span>🏏</span><span>Gully Scorer</span>
+  </button>
+  <button class="nav-btn" id="nav-live" onclick="switchTab('live')">
+    <span>📡</span><span>Live Scores</span>
+  </button>
+</nav>
+
+<script>
+  let match = JSON.parse(localStorage.getItem('cricsphere_active')) || null;
+  let stack = JSON.parse(localStorage.getItem('cricsphere_stack')) || [];
+
+  function switchTab(tab) {
+    document.getElementById('tab-scorer').classList.toggle('hidden', tab !== 'scorer');
+    document.getElementById('tab-live').classList.toggle('hidden', tab !== 'live');
+    document.getElementById('nav-scorer').classList.toggle('active', tab === 'scorer');
+    document.getElementById('nav-live').classList.toggle('active', tab === 'live');
+    if (tab === 'live') fetchLiveScores();
+  }
+
+  function startMatch() {
+    const teamA = document.getElementById('teamAInput').value.trim() || 'Team A';
+    const teamB = document.getElementById('teamBInput').value.trim() || 'Team B';
+    const overs = parseInt(document.getElementById('oversInput').value) || 6;
+    const players = parseInt(document.getElementById('playersInput').value) || 7;
+    const lastMan = document.getElementById('lastManInput').checked;
+
+    match = {
+      teamA, teamB, maxOvers: overs,
+      maxWickets: lastMan ? players : players - 1,
+      innings: 1, target: null, firstInnScore: '',
+      runs: 0, wickets: 0, balls: 0, extras: 0,
+      thisOver: []
+    };
+    stack = [];
+    saveState();
+    renderScorer();
+  }
+
+  function saveState() {
+    localStorage.setItem('cricsphere_active', JSON.stringify(match));
+    localStorage.setItem('cricsphere_stack', JSON.stringify(stack));
+  }
+
+  function recordBall(runsToAdd, type) {
+    if (!match) return;
+    stack.push(JSON.stringify(match));
+
+    if (type === 'legal') {
+      match.runs += runsToAdd;
+      match.balls += 1;
+      match.thisOver.push({ label: String(runsToAdd), cls: runsToAdd === 4 ? 'ball-4' : runsToAdd === 6 ? 'ball-6' : '' });
+    } else if (type === 'WD' || type === 'NB') {
+      match.runs += 1;
+      match.extras += 1;
+      match.thisOver.push({ label: type, cls: 'ball-ex' });
+    } else if (type === 'BYE') {
+      match.runs += 1;
+      match.extras += 1;
+      match.balls += 1;
+      match.thisOver.push({ label: '1B', cls: 'ball-ex' });
+    } else if (type === 'OUT') {
+      match.wickets += 1;
+      match.balls += 1;
+      match.thisOver.push({ label: 'W', cls: 'ball-w' });
+    }
+
+    if (match.balls % 6 === 0 && (type === 'legal' || type === 'BYE' || type === 'OUT')) {
+      setTimeout(() => { if (match) { match.thisOver = []; saveState(); renderScorer(); } }, 900);
+    }
+
+    checkInningsEnd();
+    saveState();
+    renderScorer();
+  }
+
+  function undoLastBall() {
+    if (!stack.length) return;
+    match = JSON.parse(stack.pop());
+    saveState();
+    renderScorer();
+  }
+
+  function checkInningsEnd() {
+    const oversDone = Math.floor(match.balls / 6) >= match.maxOvers;
+    const allOut = match.wickets >= match.maxWickets;
+
+    if (match.innings === 1 && (oversDone || allOut)) {
+      alert(`1st Innings Over! ${match.teamA} scored ${match.runs}/${match.wickets}. Target for ${match.teamB}: ${match.runs + 1}`);
+      switchToSecondInnings();
+    } else if (match.innings === 2) {
+      if (match.runs >= match.target) {
+        finishMatch(`${match.teamB} won by ${match.maxWickets - match.wickets} wickets!`);
+      } else if (oversDone || allOut) {
+        if (match.runs === match.target - 1) finishMatch('Match Tied!');
+        else finishMatch(`${match.teamA} won by ${(match.target - 1) - match.runs} runs!`);
+      }
+    }
+  }
+
+  function endInningsManual() {
+    if (!match) return;
+    if (match.innings === 1) switchToSecondInnings();
+    else finishMatch(`${match.teamA} won (2nd innings ended early)`);
+  }
+
+  function switchToSecondInnings() {
+    match.firstInnScore = `${match.teamA}: ${match.runs}/${match.wickets}`;
+    match.target = match.runs + 1;
+    match.innings = 2;
+    match.runs = 0; match.wickets = 0; match.balls = 0; match.extras = 0; match.thisOver = [];
+    saveState();
+    renderScorer();
+  }
+
+  function finishMatch(resultText) {
+    alert(`🏆 ${resultText}`);
+    const history = JSON.parse(localStorage.getItem('cricsphere_history')) || [];
+    history.unshift({
+      date: new Date().toLocaleDateString(),
+      summary: `${match.firstInnScore} | ${match.teamB}: ${match.runs}/${match.wickets}`,
+      result: resultText
+    });
+    localStorage.setItem('cricsphere_history', JSON.stringify(history));
+    match = null; stack = [];
+    saveState();
+    renderScorer();
+    renderHistory();
+  }
+
+  function renderScorer() {
+    document.getElementById('setupPanel').classList.toggle('hidden', !!match);
+    document.getElementById('matchPanel').classList.toggle('hidden', !match);
+    if (!match) return;
+
+    const battingTeam = match.innings === 1 ? match.teamA : match.teamB;
+    document.getElementById('battingTeamLabel').textContent = `${battingTeam} • ${match.innings === 1 ? '1ST' : '2ND'} INNINGS`;
+    document.getElementById('scoreDisplay').textContent = `${match.runs}/${match.wickets}`;
+    const ov = `${Math.floor(match.balls / 6)}.${match.balls % 6}`;
+    document.getElementById('oversDisplay').textContent = ov;
+    document.getElementById('maxOversDisplay').textContent = match.maxOvers;
+    document.getElementById('extrasDisplay').textContent = match.extras;
+    const crr = match.balls > 0 ? ((match.runs / match.balls) * 6).toFixed(2) : '0.00';
+    document.getElementById('crrDisplay').textContent = crr;
+
+    const tb = document.getElementById('targetBanner');
+    if (match.innings === 2) {
+      const remRuns = Math.max(0, match.target - match.runs);
+      const remBalls = (match.maxOvers * 6) - match.balls;
+      tb.textContent = `Target: ${match.target} • Need ${remRuns} off ${remBalls} balls`;
+      tb.classList.remove('hidden');
+    } else {
+      tb.classList.add('hidden');
+    }
+
+    const overEl = document.getElementById('thisOverDisplay');
+    overEl.innerHTML = match.thisOver.map(b => `<span class="ball-pill ${b.cls}">${b.label}</span>`).join('');
+  }
+
+  function renderHistory() {
+    const history = JSON.parse(localStorage.getItem('cricsphere_history')) || [];
+    const el = document.getElementById('historyList');
+    if (!history.length) {
+      el.innerHTML = '<span style="color:var(--muted); font-size:0.85rem;">No completed matches saved yet.</span>';
+      return;
+    }
+    el.innerHTML = history.map(h => `
+      <div class="history-item">
+        <div style="color:var(--accent); font-weight:700;">${h.result}</div>
+        <div style="color:var(--muted);">${h.summary} (${h.date})</div>
+      </div>
+    `).join('');
+  }
+
+  function clearHistory() {
+    localStorage.removeItem('cricsphere_history');
+    renderHistory();
+  }
+
+  function saveApiKey() {
+    const k = document.getElementById('apiKeyInput').value.trim();
+    localStorage.setItem('cricsphere_apikey', k);
+    fetchLiveScores();
+  }
+
+  async function fetchLiveScores() {
+    const container = document.getElementById('liveMatchesContainer');
+    const savedKey = localStorage.getItem('cricsphere_apikey') || '';
+    document.getElementById('apiKeyInput').value = savedKey;
+
+    if (!savedKey) {
+      renderDemoMatches(container);
+      return;
+    }
+
+    container.innerHTML = '<div class="card">Loading live matches...</div>';
+    try {
+      const res = await fetch(`https://api.cricapi.com/v1/currentMatches?apikey=${savedKey}&offset=0`);
+      const data = await res.json();
+      if (data.status !== 'success' || !data.data) throw new Error('Invalid API response');
+      container.innerHTML = data.data.slice(0, 10).map(m => `
+        <div class="card match-card">
+          <div style="font-size:0.75rem; color:var(--muted); margin-bottom:4px;"><span class="live-dot"></span>${m.matchType?.toUpperCase() || 'MATCH'} • ${m.status}</div>
+          <div style="font-weight:700; margin-bottom:6px;">${m.name}</div>
+          ${(m.score || []).map(s => `<div style="font-size:0.9rem; color:#a7f3d0;">${s.inning}: <strong>${s.r}/${s.w}</strong> (${s.o} ov)</div>`).join('')}
+        </div>
+      `).join('');
+    } catch (e) {
+      container.innerHTML = '<div class="card" style="color:var(--danger);">Could not fetch live feed. Check your API key or internet connection.</div>';
+    }
+  }
+
+  function renderDemoMatches(container) {
+    container.innerHTML = `
+      <div class="card" style="font-size:0.82rem; color:#fde047;">Showing sample live cards. Sign up free at <strong>cricketdata.org</strong> and paste your API key above for real-time international & IPL feeds.</div>
+      <div class="card match-card">
+        <div style="font-size:0.75rem; color:var(--muted); margin-bottom:4px;"><span class="live-dot"></span>T20I • India need 24 runs in 14 balls</div>
+        <div style="font-weight:700; margin-bottom:6px;">India vs Australia</div>
+        <div style="font-size:0.9rem;">AUS: <strong>188/6</strong> (20.0 ov)</div>
+        <div style="font-size:0.9rem; color:#a7f3d0;">IND: <strong>165/4</strong> (17.4 ov)</div>
+      </div>
+      <div class="card match-card">
+        <div style="font-size:0.75rem; color:var(--muted); margin-bottom:4px;"><span class="live-dot"></span>IPL • Innings Break</div>
+        <div style="font-weight:700; margin-bottom:6px;">Sunrisers Hyderabad vs Mumbai Indians</div>
+        <div style="font-size:0.9rem; color:#a7f3d0;">SRH: <strong>214/5</strong> (20.0 ov)</div>
+      </div>
+    `;
+  }
+
+  renderScorer();
+  renderHistory();
+</script>
+</body>
+  </html>
+  
