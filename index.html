@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#047857" />
+  <title>CricSphere — Live Cricket & Gully Scorer</title>
+  <link rel="icon" type="image/png" href="logo.png" />
+  <link rel="apple-touch-icon" href="logo.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <!-- Top App Bar (Clean: Menu + Logo + Title only) -->
+  <header class="app-header">
+    <button class="menu-btn" onclick="openDrawer()" aria-label="Menu">☰</button>
+    <div class="brand-wrap">
+      <img src="logo.png" alt="CricSphere" class="brand-logo" />
+      <h1>CricSphere</h1>
+    </div>
+  </header>
+
+  <!-- Left Slide-Out Navigation Drawer -->
+  <div id="drawer-backdrop" class="drawer-backdrop hidden" onclick="closeDrawer()"></div>
+  <aside id="side-drawer" class="side-drawer" aria-label="App Menu">
+    <div class="drawer-head">
+      <img src="logo.png" alt="CricSphere" class="drawer-logo" />
+      <div>
+        <div style="font-size:1.05rem;font-weight:800;">CricSphere</div>
+        <div style="font-size:0.76rem;color:#d1fae5;">Live Scores & Gully Scorer</div>
+      </div>
+    </div>
+    <div class="drawer-list">
+      <button class="drawer-item" onclick="drawerAction('saved')"><span class="drawer-icon">🏆</span>Saved Gully Scorecards</button>
+      <button class="drawer-item" onclick="drawerAction('paused')"><span class="drawer-icon">⏸</span>Paused Matches</button>
+      <button class="drawer-item" onclick="drawerAction('toss')"><span class="drawer-icon">🪙</span>Quick Coin Toss</button>
+      <div class="drawer-divider"></div>
+      <button class="drawer-item" onclick="drawerAction('theme')"><span class="drawer-icon">☀️</span><span id="theme-label">Theme: Sunlight Mode</span></button>
+      <button class="drawer-item" id="drawer-install-btn" onclick="drawerAction('install')"><span class="drawer-icon">📲</span>Install App</button>
+      <button class="drawer-item" onclick="drawerAction('share')"><span class="drawer-icon">📤</span>Share CricSphere</button>
+      <div class="drawer-divider"></div>
+      <button class="drawer-item" onclick="drawerAction('support')"><span class="drawer-icon">❤️</span>Support CricSphere</button>
+      <button class="drawer-item" onclick="drawerAction('about')"><span class="drawer-icon">ℹ️</span>About CricSphere</button>
+    </div>
+  </aside>
+
+  <!-- TAB 1 (OPENS FIRST): MATCHES (LIVE / RECENT / UPCOMING) -->
+  <main id="tab-matches" class="container">
+    <div class="sub-tabs">
+      <button class="sub-tab active" id="sub-live" onclick="setMatchSubTab('live')">🔴 Live</button>
+      <button class="sub-tab" id="sub-recent" onclick="setMatchSubTab('recent')">✅ Recent</button>
+      <button class="sub-tab" id="sub-upcoming" onclick="setMatchSubTab('upcoming')">📅 Upcoming</button>
+    </div>
+
+    <div class="card" style="padding:10px;">
+      <div class="row">
+        <div class="col search-wrap">
+          <input type="text" id="live-search" placeholder="Search team, series, match..." oninput="filterMatches()" onkeyup="filterMatches()" />
+          <button id="live-search-clear" class="search-clear hidden" onclick="clearLiveSearch()">✕</button>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadLiveScores(true)">Refresh</button>
+      </div>
+      <div id="live-status" style="font-size:0.76rem;color:var(--muted);margin-top:6px;">Loading live cricket feed...</div>
+    </div>
+
+    <div id="live-list"></div>
+  </main>
+
+  <!-- TAB 2: SERIES -->
+  <main id="tab-series" class="container hidden">
+    <div class="card" style="padding:10px;">
+      <div class="row">
+        <div class="col search-wrap">
+          <input type="text" id="series-search" placeholder="Search series (e.g. IPL, India, World Cup)..." oninput="filterSeries()" onkeyup="filterSeries()" />
+          <button id="series-search-clear" class="search-clear hidden" onclick="clearSeriesSearch()">✕</button>
+        </div>
+        <button class="btn btn-primary btn-sm" onclick="loadSeries(true)">Refresh</button>
+      </div>
+      <div id="series-status" style="font-size:0.76rem;color:var(--muted);margin-top:6px;">Tap Series to view Schedule & Points Table</div>
+    </div>
+
+    <div id="series-list"></div>
+  </main>
+
+  <!-- TAB 3 (LAST): GULLY SCORER -->
+  <main id="tab-scorer" class="container hidden">
+
+    <!-- Setup View -->
+    <section id="setup-view">
+      <div class="card">
+        <h3 style="margin-bottom:10px;font-size:1rem;">New Gully Match</h3>
+        <div class="row">
+          <div class="col">
+            <label>Batting First (Team A)</label>
+            <input type="text" id="team-a-name" value="Street Strikers" />
+          </div>
+          <div class="col">
+            <label>Bowling First (Team B)</label>
+            <input type="text" id="team-b-name" value="Gully Kings" />
+          </div>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <div class="col">
+            <label>Overs per Innings</label>
+            <input type="number" id="total-overs" value="6" min="1" max="50" />
+          </div>
+          <div class="col">
+            <label>Players per Team</label>
+            <input type="number" id="players-count" value="8" min="2" max="15" />
+          </div>
+        </div>
+
+        <div class="card" style="margin-top:10px;background:var(--chip-bg);padding:10px;">
+          <div class="row" style="justify-content:space-between;">
+            <strong style="font-size:0.84rem;">🪙 Pre-Match Toss</strong>
+            <button type="button" class="btn btn-info btn-sm" onclick="flipCoin()">Flip Coin</button>
+          </div>
+          <div id="toss-result" style="font-size:0.8rem;color:var(--accent);margin-top:6px;">Tap Flip Coin or select toss winner below:</div>
+          <div class="row" style="margin-top:8px;">
+            <div class="col">
+              <label>Toss Winner</label>
+              <select id="toss-winner">
+                <option value="">-- Optional --</option>
+                <option value="A">Team A</option>
+                <option value="B">Team B</option>
+              </select>
+            </div>
+            <div class="col">
+              <label>Elected To</label>
+              <select id="toss-decision">
+                <option value="Bat">Bat First</option>
+                <option value="Bowl">Bowl First</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <div class="toggle-row">
+          <span>Last Man Stands (1 batter can bat alone)</span>
+          <input type="checkbox" id="rule-last-man" checked />
+        </div>
+        <div class="toggle-row">
+          <span>Count Extras (Wide/No-Ball = 1 run + re-bowl)</span>
+          <input type="checkbox" id="rule-extras" checked />
+        </div>
+        <button class="btn btn-primary" style="margin-top:14px;" onclick="startNewMatch()">Start Match</button>
+      </div>
+
+      <!-- Paused / Unfinished Matches -->
+      <div id="paused-section" class="card hidden">
+        <h3 style="margin-bottom:8px;font-size:0.95rem;color:var(--warn);">⏸ Paused Matches</h3>
+        <div id="paused-matches"></div>
+      </div>
+
+      <!-- Saved Completed Matches -->
+      <div id="saved-section" class="card">
+        <h3 style="margin-bottom:8px;font-size:0.95rem;">Saved Scorecards</h3>
+        <div id="saved-matches"><p style="font-size:0.82rem;color:var(--muted);">No saved matches yet.</p></div>
+      </div>
+    </section>
+
+    <!-- Live Scoring View -->
+    <section id="live-scoring-view" class="hidden">
+      <div id="scoreboard-box" class="card scoreboard">
+        <div class="top-actions">
+          <button class="icon-btn" onclick="pauseAndExitMatch()">⏸ Save & Exit</button>
+          <button class="icon-btn" onclick="openFullScorecard(null)">📋 Scorecard</button>
+        </div>
+        <div id="so-badge" class="so-badge hidden">⚡ SUPER OVER</div>
+        <div class="team-title" id="sc-batting-team">TEAM A - 1ST INNINGS</div>
+        <div class="big-score" id="sc-runs-wkts">0/0</div>
+        <div class="sub-stats">
+          <span id="sc-overs">Overs: 0.0 / 6</span>
+          <span id="sc-crr">CRR: 0.00</span>
+          <span id="sc-extras">Extras: 0</span>
+        </div>
+        <div id="sc-target-banner" class="target-banner hidden">Target: 0 | Need 0 off 0 balls</div>
+      </div>
+
+      <!-- Batters -->
+      <div class="card">
+        <div class="player-row">
+          <div>
+            <span id="star-0" class="striker-dot">🏏</span>
+            <strong id="bat0-name" onclick="editActiveName('bat', 0)" style="text-decoration:underline dotted;cursor:pointer;">Batter 1</strong>
+          </div>
+          <div id="bat0-stats">0 (0)</div>
+        </div>
+        <div class="player-row">
+          <div>
+            <span id="star-1" class="striker-dot" style="visibility:hidden;">🏏</span>
+            <strong id="bat1-name" onclick="editActiveName('bat', 1)" style="text-decoration:underline dotted;cursor:pointer;">Batter 2</strong>
+          </div>
+          <div id="bat1-stats">0 (0)</div>
+        </div>
+        <div style="margin-top:8px;display:flex;gap:6px;">
+          <button class="btn btn-secondary btn-sm" onclick="swapStrike()">⇄ Swap Strike</button>
+          <button class="btn btn-secondary btn-sm" onclick="retireBatter()">Retire Hurt</button>
+        </div>
+      </div>
+
+      <!-- Bowler & This Over -->
+      <div class="card">
+        <div class="player-row">
+          <div>Bowler: <strong id="bowler-name" onclick="editActiveName('bowl', 0)" style="text-decoration:underline dotted;cursor:pointer;">Bowler 1</strong></div>
+          <div id="bowler-stats">0.0-0-0-0</div>
+        </div>
+        <div style="margin-top:8px;">
+          <label>This Over:</label>
+          <div class="this-over" id="this-over-balls"></div>
+        </div>
+      </div>
+
+      <!-- Scoring Keypad -->
+      <div class="card">
+        <div class="keypad">
+          <button class="key-btn" onclick="recordBall(0, 'legal')">0</button>
+          <button class="key-btn" onclick="recordBall(1, 'legal')">1</button>
+          <button class="key-btn" onclick="recordBall(2, 'legal')">2</button>
+          <button class="key-btn" onclick="recordBall(3, 'legal')">3</button>
+          <button class="key-btn key-4" onclick="recordBall(4, 'legal')">4</button>
+          <button class="key-btn key-6" onclick="recordBall(6, 'legal')">6</button>
+          <button class="key-btn key-ex" onclick="openExtraModal('WD')">Wide</button>
+          <button class="key-btn key-ex" onclick="openExtraModal('NB')">No Ball</button>
+          <button class="key-btn key-out" onclick="openWicketModal()">WICKET</button>
+          <button class="key-btn key-ex" onclick="openExtraModal('BYE')">Bye / LB</button>
+          <button class="key-btn" style="font-size:0.9rem;" onclick="undoLastBall()">↩ Undo</button>
+          <button class="btn-warn key-btn" style="font-size:0.85rem;border:none;" onclick="endInningsManual()">End Inn.</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- FULL-SCREEN APP PAGES (Slide in with Native Back Button) -->
+
+  <!-- Full-Screen Live Match Page (Scorecard + Squads) -->
+  <div id="page-live-match" class="app-page hidden">
+    <div class="page-header">
+      <button class="back-btn" onclick="appBack()">←</button>
+      <div class="page-title" id="live-page-title">Match Details</div>
+    </div>
+    <div class="page-body">
+      <div class="modal-tabs">
+        <button class="modal-tab active" id="mtab-scorecard" onclick="switchMatchDetailTab('scorecard')">📋 Scorecard</button>
+        <button class="modal-tab" id="mtab-squads" onclick="switchMatchDetailTab('squads')">👥 Squads</button>
+      </div>
+      <div id="live-page-content"></div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Series Page (Schedule + Points Table) -->
+  <div id="page-series-detail" class="app-page hidden">
+    <div class="page-header">
+      <button class="back-btn" onclick="appBack()">←</button>
+      <div class="page-title" id="series-page-title">Series Details</div>
+    </div>
+    <div class="page-body">
+      <div class="modal-tabs">
+        <button class="modal-tab active" id="stab-schedule" onclick="switchSeriesDetailTab('schedule')">📅 Schedule</button>
+        <button class="modal-tab" id="stab-points" onclick="switchSeriesDetailTab('points')">📊 Points Table</button>
+      </div>
+      <div id="series-page-content"></div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Gully Scorecard Page -->
+  <div id="page-gully-scorecard" class="app-page hidden">
+    <div class="page-header">
+      <button class="back-btn" onclick="appBack()">←</button>
+      <div class="page-title">Match Scorecard</div>
+    </div>
+    <div class="page-body" id="gully-page-content"></div>
+  </div>
+
+  <!-- Full-Screen Quick Coin Toss Page -->
+  <div id="page-toss" class="app-page hidden">
+    <div class="page-header">
+      <button class="back-btn" onclick="appBack()">←</button>
+      <div class="page-title">Quick Coin Toss</div>
+    </div>
+    <div class="page-body">
+      <div class="card" style="text-align:center;padding:24px 16px;">
+        <div id="standalone-coin" style="font-size:4rem;margin-bottom:10px;">🪙</div>
+        <h2 id="standalone-toss-res" style="font-size:1.3rem;margin-bottom:6px;">Tap Flip Coin</h2>
+        <p style="font-size:0.84rem;color:var(--muted);margin-bottom:16px;">Call Heads or Tails before flipping!</p>
+        <button class="btn btn-primary" onclick="flipStandaloneCoin()">Flip Coin</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen Support CricSphere Page -->
+  <div id="page-support" class="app-page hidden">
+    <div class="page-header">
+      <button class="back-btn" onclick="appBack()">←</button>
+      <div class="page-title">Support CricSphere</div>
+    </div>
+    <div class="page-body">
+      <div class="card">
+        <div style="text-align:center;margin-bottom:14px;">
+          <img src="logo.png" alt="CricSphere" style="width:64px;height:64px;border-radius:16px;margin-bottom:8px;" />
+          <h2 style="font-size:1.15rem;margin-bottom:4px;">Keep CricSphere Free & Fast</h2>
+          <p style="font-size:0.86rem;color:var(--muted);line-height:1.45;">
+            CricSphere is built for cricket fans and gully cricketers with zero intrusive ads. If the app helps your weekend matches or live score tracking, you can support future updates below!
+          </p>
+        </div>
+
+        <a href="https://buymeatreat.in/mrhkj49" target="_blank" rel="noopener noreferrer" class="support-btn support-treat">
+          <span>🍿 Buy Me a Treat (India / UPI)</span>
+          <span>→</span>
+        </a>
+
+        <a href="https://paypal.me/mrhkj49" target="_blank" rel="noopener noreferrer" class="support-btn support-paypal">
+          <span>💳 Support via PayPal</span>
+          <span>→</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Screen About CricSphere Page -->
+  <div id="page-about" class="app-page hidden">
+    <div class="page-header">
+      <button class="back-btn" onclick="appBack()">←</button>
+      <div class="page-title">About CricSphere</div>
+    </div>
+    <div class="page-body">
+      <div class="card" style="text-align:center;">
+        <img src="logo.png" alt="CricSphere" style="width:72px;height:72px;border-radius:18px;margin-bottom:8px;" />
+        <h2 style="font-size:1.2rem;">CricSphere</h2>
+        <p style="font-size:0.8rem;color:var(--muted);margin-bottom:12px;">Version 2.0 • Cricket & Gully Scorer</p>
+        <p style="font-size:0.86rem;color:var(--text);line-height:1.5;text-align:left;">
+          Track live international and league cricket scores, points tables, squads, and upcoming schedules—plus score your own gully cricket matches with Super Overs, Man of the Match calculation, and shareable PDF scorecards.
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Quick In-Match Modal (Wicket, Extras, Bowler, Result) -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <div id="modal-box" class="modal-box">
+      <h3 id="modal-title" style="margin-bottom:10px;font-size:1rem;">Select</h3>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <!-- 3-Tab Bottom Navigation (Matches Opens First -> Series -> Gully Last) -->
+  <nav class="bottom-nav">
+    <button class="nav-btn active" id="nav-matches" onclick="switchTab('matches')">
+      <span>📡</span><span>Matches</span>
+    </button>
+    <button class="nav-btn" id="nav-series" onclick="switchTab('series')">
+      <span>🏆</span><span>Series</span>
+    </button>
+    <button class="nav-btn" id="nav-scorer" onclick="switchTab('scorer')">
+      <span>🏏</span><span>Gully</span>
+    </button>
+  </nav>
+
+  <script src="state.js"></script>
+  <script src="scorer.js"></script>
+  <script src="scorecard.js"></script>
+  <script src="live.js"></script>
+</body>
+</html>
+<!-- END OF INDEX.HTML -->
+  
