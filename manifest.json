@@ -1,0 +1,18 @@
+{
+  "name": "CricSphere — Live Cricket & Gully Scorer",
+  "short_name": "CricSphere",
+  "description": "Live cricket scores, series schedules, points tables, squads, and offline gully cricket scorer.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#041326",
+  "theme_color": "#047857",
+  "icons": [
+    {
+      "src": "logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
