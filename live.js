@@ -7,6 +7,27 @@ let activeSeriesDetail = { id: '', name: '', tab: 'schedule' };
 let activeSubPage = null;
 let deferredInstallPrompt = null;
 
+const REFRESH_COOLDOWN_MS = 60000;
+let lastMatchesRefreshAt = 0;
+let lastSeriesRefreshAt = 0;
+
+function readStorageCache(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && Array.isArray(parsed.items) ? parsed : null;
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeStorageCache(key, items) {
+  try {
+    localStorage.setItem(key, JSON.stringify({ ts: Date.now(), items }));
+  } catch (e) {}
+}
+
 function escHtml(str) {
   return String(str || '').replace(/[&<>"']/g, c => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
@@ -247,20 +268,51 @@ function setMatchSubTab(cat) {
 async function loadLiveScores(force) {
   const statusEl = document.getElementById('live-status');
   const listEl = document.getElementById('live-list');
-  statusEl.textContent = 'Fetching latest matches...';
-  if (force) listEl.innerHTML = '';
+
+  if (allMatches.length === 0) {
+    const cached = readStorageCache('cricsphere_cache_matches_v1');
+    if (cached && cached.items.length) {
+      allMatches = cached.items;
+      const cTime = new Date(cached.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      statusEl.textContent = `Cached at ${cTime} • Refreshing...`;
+      filterMatches();
+    }
+  }
+
+  if (force) {
+    const elapsed = Date.now() - lastMatchesRefreshAt;
+    if (lastMatchesRefreshAt > 0 && elapsed < REFRESH_COOLDOWN_MS) {
+      const waitSec = Math.ceil((REFRESH_COOLDOWN_MS - elapsed) / 1000);
+      statusEl.textContent = `Please wait ${waitSec}s before refreshing matches again.`;
+      return;
+    }
+  }
+
+  if (!allMatches.length || force) {
+    statusEl.textContent = 'Fetching latest matches...';
+  }
 
   try {
     const res = await fetch('/api/live?action=matches');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    allMatches = Array.isArray(data.matches) ? data.matches : [];
+    if (!Array.isArray(data.matches)) throw new Error('Invalid matches payload');
+
+    allMatches = data.matches;
+    lastMatchesRefreshAt = Date.now();
+    writeStorageCache('cricsphere_cache_matches_v1', allMatches);
+
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     statusEl.textContent = `Updated at ${time}`;
     filterMatches();
   } catch (e) {
-    statusEl.textContent = 'Could not load matches right now.';
-    listEl.innerHTML = `<div class="card"><p style="font-size:0.86rem;color:var(--muted);">Check your internet connection and tap Refresh.</p></div>`;
+    if (allMatches.length > 0) {
+      statusEl.textContent = 'Showing saved matches • Could not refresh right now.';
+      filterMatches();
+    } else {
+      statusEl.textContent = 'Could not load matches right now.';
+      listEl.innerHTML = `<div class="card"><p style="font-size:0.86rem;color:var(--muted);">Check your internet connection and tap Refresh.</p></div>`;
+    }
   }
 }
 
@@ -337,7 +389,17 @@ function renderMatches(matches, query) {
 /* Full-Screen Live Match Page (Scorecard & Squads) */
 function openLiveMatchPage(id, name, externalLink) {
   if (!id || String(id).startsWith('rss_')) {
-    if (externalLink) window.open(externalLink, '_blank');
+    activeMatchDetail = { id: id || 'rss', name: name || 'Match Details', tab: 'scorecard' };
+    document.getElementById('live-page-title').textContent = name || 'Match Details';
+    openSubPage('page-live-match');
+    const box = document.getElementById('live-page-content');
+    if (box) {
+      box.innerHTML = `
+        <div class="card">
+          <p style="font-size:0.9rem;font-weight:700;margin-bottom:6px;">Live Score Summary Only</p>
+          <p style="font-size:0.84rem;color:var(--muted);">Full scorecard and squad breakdown are not available for feed-only matches right now.</p>
+        </div>`;
+    }
     return;
   }
   activeMatchDetail = { id, name, tab: 'scorecard' };
@@ -450,8 +512,9 @@ async function loadLiveSquads(id) {
   } catch (e) {
     box.innerHTML = `<div class="card"><p style="font-size:0.86rem;color:var(--danger);">Could not load squads.</p></div>`;
   }
-      }
-  function escJsAttr(str) {
+}
+
+function escJsAttr(str) {
   return escHtml(String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"));
 }
 
@@ -547,22 +610,57 @@ async function loadSeries(force) {
   ensureSeriesSubTabs();
   const statusEl = document.getElementById('series-status');
   const listEl = document.getElementById('series-list');
-  statusEl.textContent = 'Loading tournaments & series...';
-  if (force) listEl.innerHTML = '';
+
+  if (allSeries.length === 0) {
+    const cached = readStorageCache('cricsphere_cache_series_v1');
+    if (cached && cached.items.length) {
+      allSeries = cached.items.map(s => {
+        const copy = Object.assign({}, s);
+        copy._category = getSeriesCategory(copy);
+        return copy;
+      });
+      const cTime = new Date(cached.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      statusEl.textContent = `${allSeries.length} series • Cached at ${cTime}`;
+      filterSeries();
+    }
+  }
+
+  if (force) {
+    const elapsed = Date.now() - lastSeriesRefreshAt;
+    if (lastSeriesRefreshAt > 0 && elapsed < REFRESH_COOLDOWN_MS) {
+      const waitSec = Math.ceil((REFRESH_COOLDOWN_MS - elapsed) / 1000);
+      statusEl.textContent = `Please wait ${waitSec}s before refreshing series again.`;
+      return;
+    }
+  }
+
+  if (!allSeries.length || force) {
+    statusEl.textContent = 'Loading tournaments & series...';
+  }
 
   try {
     const res = await fetch('/api/live?action=series');
     const data = await res.json();
-    allSeries = (Array.isArray(data.series) ? data.series : []).map(s => {
+    if (!Array.isArray(data.series)) throw new Error('Invalid series payload');
+
+    allSeries = data.series.map(s => {
       const copy = Object.assign({}, s);
       copy._category = getSeriesCategory(copy);
       return copy;
     });
+    lastSeriesRefreshAt = Date.now();
+    writeStorageCache('cricsphere_cache_series_v1', allSeries);
+
     const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     statusEl.textContent = `${allSeries.length} series • Updated at ${time}`;
     filterSeries();
   } catch (e) {
-    statusEl.textContent = 'Could not load series.';
+    if (allSeries.length > 0) {
+      statusEl.textContent = `${allSeries.length} series • Showing saved list`;
+      filterSeries();
+    } else {
+      statusEl.textContent = 'Could not load series.';
+    }
   }
 }
 
