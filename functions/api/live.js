@@ -406,6 +406,40 @@ async function writeKv(kv, key, value, ttlSec) {
   } catch (e) {}
 }
 
+function buildSummaryScorecardFromCachedMatches(kvCachedMatches, id) {
+  const list = Array.isArray(kvCachedMatches?.matches) ? kvCachedMatches.matches : [];
+  const m = list.find(item => String(item.id) === String(id));
+  if (!m) return null;
+  const scorecard = [];
+  if (m.t1s) {
+    scorecard.push({
+      inning: m.t1 || 'Team 1',
+      total: m.t1s,
+      extras: '',
+      batting: [],
+      bowling: []
+    });
+  }
+  if (m.t2s) {
+    scorecard.push({
+      inning: m.t2 || 'Team 2',
+      total: m.t2s,
+      extras: '',
+      batting: [],
+      bowling: []
+    });
+  }
+  if (!scorecard.length && !m.status) return null;
+  return {
+    source: 'summary_cache',
+    name: m.name || '',
+    status: m.status || '',
+    venue: m.series || '',
+    toss: '',
+    scorecard
+  };
+}
+
 export async function onRequestGet(context) {
   const { request, env } = context;
   const url = new URL(request.url);
@@ -445,86 +479,90 @@ export async function onRequestGet(context) {
     return hitRes;
   }
 
-  // 3. Fetch with Multi-Provider Fallback Chain
-  let payload;
+  // 3. Fetch with Multi-Provider Fallback Chain (each provider isolated in try/catch)
+  let payload = null;
   try {
     if (action === 'matches') {
-      try {
-        if (!cricApiKey) throw new Error('No CRICAPI_KEY');
-        payload = await fetchHubMatchesCricApi(cricApiKey);
-      } catch (e1) {
-        try {
-          if (!highlightlyKey) throw new Error('No HIGHLIGHTLY_API_KEY');
-          payload = await fetchHubMatchesHighlightly(highlightlyKey);
-        } catch (e2) {
-          try {
-            if (!cricketLiveKey) throw new Error('No CRICKETLIVE_API_KEY');
-            payload = await fetchHubMatchesCricketLive(cricketLiveKey);
-          } catch (e3) {
-            payload = await fetchRssFallback();
-          }
-        }
+      if (cricApiKey && !payload) {
+        try { payload = await fetchHubMatchesCricApi(cricApiKey); } catch (e1) {}
+      }
+      if (highlightlyKey && !payload) {
+        try { payload = await fetchHubMatchesHighlightly(highlightlyKey); } catch (e2) {}
+      }
+      if (cricketLiveKey && !payload) {
+        try { payload = await fetchHubMatchesCricketLive(cricketLiveKey); } catch (e3) {}
+      }
+      if (!payload) {
+        try { payload = await fetchRssFallback(); } catch (e4) {}
+      }
+      if (!payload) {
+        payload = kvCached && Array.isArray(kvCached.matches)
+          ? kvCached
+          : { source: 'none', matches: [] };
       }
     } else if (action === 'scorecard') {
-      try {
-        if (!cricApiKey) throw new Error('No CRICAPI_KEY');
-        payload = await fetchScorecardCricApi(cricApiKey, id);
-      } catch (e1) {
-        try {
-          if (!highlightlyKey) throw new Error('No HIGHLIGHTLY_API_KEY');
-          payload = await fetchScorecardHighlightly(highlightlyKey, id);
-        } catch (e2) {
-          try {
-            if (!cricketLiveKey) throw new Error('No CRICKETLIVE_API_KEY');
-            payload = await fetchScorecardCricketLive(cricketLiveKey, id);
-          } catch (e3) {
-            payload = { error: e1.message || 'Detailed scorecard is not available for this match yet.', scorecard: [] };
-          }
-        }
+      if (cricApiKey && !payload) {
+        try { payload = await fetchScorecardCricApi(cricApiKey, id); } catch (e1) {}
+      }
+      if (highlightlyKey && !payload) {
+        try { payload = await fetchScorecardHighlightly(highlightlyKey, id); } catch (e2) {}
+      }
+      if (cricketLiveKey && !payload) {
+        try { payload = await fetchScorecardCricketLive(cricketLiveKey, id); } catch (e3) {}
+      }
+      if (!payload) {
+        const cachedMatches = await readKv(kv, 'live:matches::');
+        payload = buildSummaryScorecardFromCachedMatches(cachedMatches, id) || {
+          source: 'none',
+          name: '',
+          status: '',
+          venue: '',
+          toss: '',
+          scorecard: []
+        };
       }
     } else if (action === 'series') {
-      try {
-        if (!cricApiKey) throw new Error('No CRICAPI_KEY');
-        payload = await fetchSeriesListCricApi(cricApiKey, q);
-      } catch (e) {
-        payload = { error: e.message || 'Could not load series', series: [] };
+      if (cricApiKey && !payload) {
+        try { payload = await fetchSeriesListCricApi(cricApiKey, q); } catch (e) {}
+      }
+      if (!payload) {
+        payload = { source: 'none', series: [] };
       }
     } else if (action === 'series_info') {
-      try {
-        if (!cricApiKey) throw new Error('No CRICAPI_KEY');
-        payload = await fetchSeriesInfoCricApi(cricApiKey, id);
-      } catch (e) {
-        payload = { error: e.message || 'Schedule unavailable', matches: [] };
+      if (cricApiKey && !payload) {
+        try { payload = await fetchSeriesInfoCricApi(cricApiKey, id); } catch (e) {}
+      }
+      if (!payload) {
+        payload = { source: 'none', info: {}, matches: [] };
       }
     } else if (action === 'series_points') {
-      try {
-        if (!cricApiKey) throw new Error('No CRICAPI_KEY');
-        payload = await fetchSeriesPointsCricApi(cricApiKey, id);
-      } catch (e) {
-        payload = { error: e.message || 'Points table not available for this series.', table: [] };
+      if (cricApiKey && !payload) {
+        try { payload = await fetchSeriesPointsCricApi(cricApiKey, id); } catch (e) {}
+      }
+      if (!payload) {
+        payload = { source: 'none', table: [] };
       }
     } else if (action === 'squad') {
-      try {
-        if (!cricApiKey) throw new Error('No CRICAPI_KEY');
-        payload = await fetchSquadCricApi(cricApiKey, id);
-      } catch (e) {
-        payload = { error: e.message || 'Squads are not available for this match yet.', squads: [] };
+      if (cricApiKey && !payload) {
+        try { payload = await fetchSquadCricApi(cricApiKey, id); } catch (e) {}
       }
+      if (!payload) {
+        payload = { source: 'none', squads: [] };
+      }
+    } else {
+      payload = { source: 'none', scorecard: [] };
     }
   } catch (e) {
-    return jsonRes({ error: 'Network error fetching cricket data.' }, 502, 10);
+    payload = { source: 'none', matches: [], scorecard: [] };
   }
 
   // 4. Save valid responses to KV + Edge Cache
-  const maxAge = payload.error ? 15 : ttl;
-  const response = jsonRes(payload, 200, maxAge);
-  if (!payload.error) {
-    const writes = [cache.put(cacheKey, response.clone())];
-    if (kv && payload.source !== 'rss') {
-      writes.push(writeKv(kv, kvKey, payload, ttl));
-    }
-    try { context.waitUntil(Promise.all(writes)); } catch (e) {}
+  const response = jsonRes(payload, 200, ttl);
+  const writes = [cache.put(cacheKey, response.clone())];
+  if (kv && payload.source && payload.source !== 'rss' && payload.source !== 'none' && payload.source !== 'summary_cache') {
+    writes.push(writeKv(kv, kvKey, payload, ttl));
   }
+  try { context.waitUntil(Promise.all(writes)); } catch (e) {}
   return response;
 }
 // END OF API LIVE.JS
