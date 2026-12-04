@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "dev.pages.cricsphere.twa",
+        "sha256_cert_fingerprints": ["D0:14:11:B5:E8:12:79:91:9D:22:2F:83:E5:A4:6D:89:9A:D3:95:86:45:42:EB:DD:AF:5D:4F:50:F0:B1:66:21"]
+      }
+    }]
