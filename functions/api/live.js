@@ -47,15 +47,35 @@ async function fetchRssFallback() {
 
 function formatExtras(ex) {
   if (!ex) return '';
-  if (typeof ex === 'number') return String(ex);
+  if (typeof ex === 'number' || typeof ex === 'string') return String(ex);
   const p = [];
   if (ex.b) p.push(`b ${ex.b}`);
   if (ex.lb) p.push(`lb ${ex.lb}`);
   if (ex.w) p.push(`w ${ex.w}`);
   if (ex.nb) p.push(`nb ${ex.nb}`);
   if (ex.p) p.push(`p ${ex.p}`);
-  const total = ex.r ?? 0;
+  const total = ex.r ?? ex.total ?? 0;
   return p.length ? `${total} (${p.join(', ')})` : String(total);
+}
+
+function normTeam(s) {
+  return String(s || '')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .toLowerCase()
+    .replace(/national cricket team|cricket team/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function isSameTeam(a, b) {
+  const na = normTeam(a);
+  const nb = normTeam(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (na.includes('women') !== nb.includes('women')) return false;
+  if (/\bu19\b/.test(na) !== /\bu19\b/.test(nb)) return false;
+  return na.includes(nb) || nb.includes(na);
 }
 
 // --- PRIMARY: CRICKETDATA (CRICAPI) ---
@@ -191,6 +211,9 @@ async function fetchScorecardCricApi(apiKey, id) {
       }))
     };
   });
+  if (!scorecard.length) {
+    throw new Error('Empty CricketData scorecard');
+  }
   return {
     source: 'cricapi',
     name: d.name || '', status: d.status || '', venue: d.venue || '',
@@ -224,7 +247,7 @@ async function fetchSquadCricApi(apiKey, id) {
 // --- BACKUP 1: HIGHLIGHTLY ---
 function mapHighlightlyCategory(rawState) {
   const s = String(rawState || '').toLowerCase();
-  if (s.includes('live') || s.includes('in play') || s.includes('innings') || s.includes('break') || s.includes('lunch') || s.includes('tea')) {
+  if (s.includes('live') || s.includes('in play') || s.includes('innings') || s.includes('break') || s.includes('lunch') || s.includes('tea') || s.includes('stumps')) {
     return 'live';
   }
   if (s.includes('not started') || s.includes('scheduled') || s.includes('upcoming') || s.includes('fixture')) {
@@ -241,10 +264,19 @@ async function fetchHighlightlyJson(apiKey, pathAndQuery) {
   return await res.json();
 }
 
-async function fetchHubMatchesHighlightly(apiKey) {
-  const today = new Date().toISOString().split('T')[0];
-  const json = await fetchHighlightlyJson(apiKey, `/matches?date=${encodeURIComponent(today)}&limit=40`);
+async function getHighlightlyMatchesRaw(apiKey, kv, dateStr) {
+  const kvKey = `hl_raw_matches:${dateStr}`;
+  const cached = await readKv(kv, kvKey);
+  if (Array.isArray(cached) && cached.length) return cached;
+  const json = await fetchHighlightlyJson(apiKey, `/matches?date=${encodeURIComponent(dateStr)}&limit=50`);
   const list = Array.isArray(json?.data) ? json.data : (Array.isArray(json?.matches) ? json.matches : (Array.isArray(json) ? json : []));
+  if (list.length) await writeKv(kv, kvKey, list, 300);
+  return list;
+}
+
+async function fetchHubMatchesHighlightly(apiKey, kv) {
+  const today = new Date().toISOString().split('T')[0];
+  const list = await getHighlightlyMatchesRaw(apiKey, kv, today);
   if (!list.length) throw new Error('Highlightly empty matches');
   const matches = list.map((m, idx) => {
     const home = m.homeTeam || m.home || {};
@@ -274,42 +306,124 @@ async function fetchHubMatchesHighlightly(apiKey) {
   return { source: 'highlightly', matches };
 }
 
-async function fetchScorecardHighlightly(apiKey, id) {
-  const json = await fetchHighlightlyJson(apiKey, `/matches/${encodeURIComponent(id)}`);
-  const d = json?.data || json;
+function collectHighlightlyInnings(node, found = [], depth = 0) {
+  if (!node || depth > 5) return found;
+  if (Array.isArray(node)) {
+    for (const item of node) collectHighlightlyInnings(item, found, depth + 1);
+    return found;
+  }
+  if (typeof node === 'object') {
+    if (Array.isArray(node.inningBatsmen) || Array.isArray(node.inningBowlers)) {
+      found.push(node);
+      return found;
+    }
+    for (const val of Object.values(node)) {
+      if (val && typeof val === 'object') collectHighlightlyInnings(val, found, depth + 1);
+    }
+  }
+  return found;
+}
+
+function formatHighlightlyDismissal(b) {
+  const status = String(b.dismissalStatus || b.dismissal || b['dismissal-text'] || '').trim();
+  const bowler = b.dismissalBowler?.name || '';
+  const fielders = Array.isArray(b.dismissalFielders)
+    ? b.dismissalFielders.map(f => f?.name).filter(Boolean).join('/')
+    : '';
+  if (!status || /^not\s*out$/i.test(status)) return 'not out';
+  if (status.includes(' b ') || status.length > 22) return status;
+  const sLow = status.toLowerCase();
+  if (sLow === 'caught' && fielders && bowler) return `c ${fielders} b ${bowler}`;
+  if (sLow === 'stumped' && fielders && bowler) return `st ${fielders} b ${bowler}`;
+  if (sLow === 'bowled' && bowler) return `b ${bowler}`;
+  if (sLow === 'lbw' && bowler) return `lbw b ${bowler}`;
+  if (sLow.includes('run out') && fielders) return `run out (${fielders})`;
+  return bowler ? `${status} b ${bowler}` : status;
+}
+
+async function resolveHighlightlyMatchId(apiKey, kv, id, matchMeta) {
+  if (/^\d+$/.test(String(id || ''))) return String(id);
+  if (!matchMeta || (!matchMeta.t1 && !matchMeta.t2)) return null;
+
+  const dates = [
+    new Date().toISOString().split('T')[0],
+    new Date(Date.now() - 86400000).toISOString().split('T')[0]
+  ];
+  for (const dt of dates) {
+    try {
+      const list = await getHighlightlyMatchesRaw(apiKey, kv, dt);
+      const hit = list.find(m => {
+        const h = m.homeTeam?.name || m.home?.name || '';
+        const a = m.awayTeam?.name || m.away?.name || '';
+        return (isSameTeam(h, matchMeta.t1) && isSameTeam(a, matchMeta.t2)) ||
+               (isSameTeam(h, matchMeta.t2) && isSameTeam(a, matchMeta.t1));
+      });
+      if (hit && (hit.id || hit.matchId)) return String(hit.id || hit.matchId);
+    } catch (e) {}
+  }
+  return null;
+}
+
+async function fetchScorecardHighlightly(apiKey, kv, id, matchMeta) {
+  const hlId = await resolveHighlightlyMatchId(apiKey, kv, id, matchMeta);
+  if (!hlId) throw new Error('Highlightly match ID not matched');
+
+  const json = await fetchHighlightlyJson(apiKey, `/matches/${encodeURIComponent(hlId)}`);
+  const raw = json?.data ?? json;
+  const d = Array.isArray(raw) ? raw[0] : raw;
   if (!d || typeof d !== 'object') throw new Error('Highlightly scorecard unavailable');
-  const rawInnings = Array.isArray(d.innings) ? d.innings : (Array.isArray(d.scorecard) ? d.scorecard : []);
+
+  let rawInnings = collectHighlightlyInnings(d);
+  if (!rawInnings.length) {
+    rawInnings = Array.isArray(d.innings) ? d.innings : (Array.isArray(d.scorecard) ? d.scorecard : []);
+  }
   if (!rawInnings.length) throw new Error('Highlightly scorecard innings missing');
-  const scorecard = rawInnings.map((inn, idx) => ({
-    inning: inn.inning || inn.name || inn.teamName || `Innings ${idx + 1}`,
-    total: inn.total || (inn.runs !== undefined ? `${inn.runs}/${inn.wickets ?? ''} (${inn.overs ?? ''} ov)` : ''),
-    extras: typeof inn.extras === 'string' ? inn.extras : formatExtras(inn.extras),
-    batting: (inn.batting || inn.batters || []).map(b => ({
-      name: b.batsman?.name || b.player?.name || b.name || 'Batter',
-      dismissal: b.dismissal || b['dismissal-text'] || 'not out',
-      r: b.r ?? b.runs ?? 0,
-      b: b.b ?? b.balls ?? 0,
-      fours: b['4s'] ?? b.fours ?? 0,
-      sixes: b['6s'] ?? b.sixes ?? 0,
-      sr: b.sr !== undefined ? String(b.sr) : ((b.b ?? b.balls) > 0 ? (((b.r ?? b.runs ?? 0) / (b.b ?? b.balls)) * 100).toFixed(1) : '0.0')
-    })),
-    bowling: (inn.bowling || inn.bowlers || []).map(bw => ({
-      name: bw.bowler?.name || bw.player?.name || bw.name || 'Bowler',
-      o: bw.o ?? bw.overs ?? 0,
-      m: bw.m ?? bw.maidens ?? 0,
-      r: bw.r ?? bw.runs ?? 0,
-      w: bw.w ?? bw.wickets ?? 0,
-      eco: bw.eco !== undefined ? String(bw.eco) : '0.00'
-    }))
-  }));
+
+  const scorecard = rawInnings.map((inn, idx) => {
+    const batters = inn.inningBatsmen || inn.batting || inn.batters || [];
+    const bowlers = inn.inningBowlers || inn.bowling || inn.bowlers || [];
+    const runs = inn.runs ?? inn.totalRuns;
+    const wickets = inn.wickets ?? inn.totalWickets;
+    const overs = inn.overs ?? inn.totalOvers;
+    const total = inn.total || inn.score || (runs !== undefined ? `${runs}/${wickets ?? ''}${overs !== undefined ? ` (${overs} ov)` : ''}` : '');
+    return {
+      inning: inn.inning || inn.team?.name || inn.teamName || inn.name || `Innings ${idx + 1}`,
+      total,
+      extras: formatExtras(inn.extras),
+      batting: batters.map(b => {
+        const r = b.runs ?? b.r ?? 0;
+        const balls = b.balls ?? b.b ?? 0;
+        const srVal = b.battingStrikeRate ?? b.sr;
+        return {
+          name: b.player?.name || b.batsman?.name || b.name || 'Batter',
+          dismissal: formatHighlightlyDismissal(b),
+          r, b: balls,
+          fours: b.fours ?? b['4s'] ?? 0,
+          sixes: b.sixes ?? b['6s'] ?? 0,
+          sr: srVal !== undefined && srVal !== null ? Number(srVal).toFixed(1) : (balls > 0 ? ((r / balls) * 100).toFixed(1) : '0.0')
+        };
+      }),
+      bowling: bowlers.map(bw => ({
+        name: bw.player?.name || bw.bowler?.name || bw.name || 'Bowler',
+        o: bw.overs ?? bw.o ?? 0,
+        m: bw.maidens ?? bw.m ?? 0,
+        r: bw.concededRuns ?? bw.runs ?? bw.r ?? 0,
+        w: bw.wickets ?? bw.w ?? 0,
+        eco: bw.economy !== undefined && bw.economy !== null ? Number(bw.economy).toFixed(2) : (bw.eco !== undefined ? String(bw.eco) : '0.00')
+      }))
+    };
+  }).filter(inn => inn.batting.length > 0 || inn.bowling.length > 0 || inn.total);
+
+  if (!scorecard.length) throw new Error('Highlightly scorecard empty');
+
   const home = d.homeTeam || {};
   const away = d.awayTeam || {};
   return {
     source: 'highlightly',
-    name: d.name || (home.name && away.name ? `${home.name} vs ${away.name}` : ''),
-    status: d.state?.report || d.state?.description || d.status || '',
-    venue: d.venue?.name || d.venue || '',
-    toss: d.toss || '',
+    name: d.name || (home.name && away.name ? `${home.name} vs ${away.name}` : (matchMeta?.name || '')),
+    status: d.state?.report || d.state?.description || d.status || matchMeta?.status || '',
+    venue: d.venue?.name || (typeof d.venue === 'string' ? d.venue : ''),
+    toss: typeof d.toss === 'string' ? d.toss : '',
     scorecard
   };
 }
@@ -360,7 +474,7 @@ async function fetchScorecardCricketLive(apiKey, id) {
   const scorecard = rawInnings.map((inn, idx) => ({
     inning: inn.team || inn.inning || `Innings ${idx + 1}`,
     total: inn.overs ? `${inn.total || ''} (${inn.overs} ov)`.trim() : (inn.total || ''),
-    extras: typeof inn.extras === 'string' ? inn.extras : formatExtras(inn.extras),
+    extras: formatExtras(inn.extras),
     batting: (inn.batters || inn.batting || []).map(b => ({
       name: b.name || 'Batter',
       dismissal: b.dismissal || b.out_desc || 'not out',
@@ -406,9 +520,12 @@ async function writeKv(kv, key, value, ttlSec) {
   } catch (e) {}
 }
 
-function buildSummaryScorecardFromCachedMatches(kvCachedMatches, id) {
-  const list = Array.isArray(kvCachedMatches?.matches) ? kvCachedMatches.matches : [];
-  const m = list.find(item => String(item.id) === String(id));
+function findCachedMatchMeta(cachedMatches, id) {
+  const list = Array.isArray(cachedMatches?.matches) ? cachedMatches.matches : [];
+  return list.find(item => String(item.id) === String(id)) || null;
+}
+
+function buildSummaryScorecardFromMatch(m) {
   if (!m) return null;
   const scorecard = [];
   if (m.t1s) {
@@ -473,13 +590,14 @@ export async function onRequestGet(context) {
   // 2. Check Shared Cloudflare KV Cache (CRIC_CACHE)
   const kvKey = `live:${action}:${encodeURIComponent(id)}:${encodeURIComponent(q.toLowerCase())}`;
   const kvCached = await readKv(kv, kvKey);
-  if (kvCached && !kvCached.error) {
+  const hasValidKv = kvCached && !kvCached.error && (action !== 'scorecard' || (Array.isArray(kvCached.scorecard) && kvCached.scorecard.length > 0));
+  if (hasValidKv) {
     const hitRes = jsonRes(kvCached, 200, ttl);
     try { context.waitUntil(cache.put(cacheKey, hitRes.clone())); } catch (e) {}
     return hitRes;
   }
 
-  // 3. Fetch with Multi-Provider Fallback Chain (each provider isolated in try/catch)
+  // 3. Fetch with Multi-Provider Fallback Chain
   let payload = null;
   try {
     if (action === 'matches') {
@@ -487,7 +605,7 @@ export async function onRequestGet(context) {
         try { payload = await fetchHubMatchesCricApi(cricApiKey); } catch (e1) {}
       }
       if (highlightlyKey && !payload) {
-        try { payload = await fetchHubMatchesHighlightly(highlightlyKey); } catch (e2) {}
+        try { payload = await fetchHubMatchesHighlightly(highlightlyKey, kv); } catch (e2) {}
       }
       if (cricketLiveKey && !payload) {
         try { payload = await fetchHubMatchesCricketLive(cricketLiveKey); } catch (e3) {}
@@ -496,26 +614,29 @@ export async function onRequestGet(context) {
         try { payload = await fetchRssFallback(); } catch (e4) {}
       }
       if (!payload) {
-        payload = kvCached && Array.isArray(kvCached.matches)
-          ? kvCached
+        const latestMatches = await readKv(kv, 'live:matches:latest');
+        payload = latestMatches && Array.isArray(latestMatches.matches)
+          ? latestMatches
           : { source: 'none', matches: [] };
       }
     } else if (action === 'scorecard') {
+      const latestMatches = (await readKv(kv, 'live:matches::')) || (await readKv(kv, 'live:matches:latest'));
+      const matchMeta = findCachedMatchMeta(latestMatches, id);
+
       if (cricApiKey && !payload) {
         try { payload = await fetchScorecardCricApi(cricApiKey, id); } catch (e1) {}
       }
       if (highlightlyKey && !payload) {
-        try { payload = await fetchScorecardHighlightly(highlightlyKey, id); } catch (e2) {}
+        try { payload = await fetchScorecardHighlightly(highlightlyKey, kv, id, matchMeta); } catch (e2) {}
       }
       if (cricketLiveKey && !payload) {
         try { payload = await fetchScorecardCricketLive(cricketLiveKey, id); } catch (e3) {}
       }
       if (!payload) {
-        const cachedMatches = await readKv(kv, 'live:matches::');
-        payload = buildSummaryScorecardFromCachedMatches(cachedMatches, id) || {
+        payload = buildSummaryScorecardFromMatch(matchMeta) || {
           source: 'none',
-          name: '',
-          status: '',
+          name: matchMeta?.name || '',
+          status: matchMeta?.status || '',
           venue: '',
           toss: '',
           scorecard: []
@@ -557,12 +678,23 @@ export async function onRequestGet(context) {
   }
 
   // 4. Save valid responses to KV + Edge Cache
-  const response = jsonRes(payload, 200, ttl);
-  const writes = [cache.put(cacheKey, response.clone())];
-  if (kv && payload.source && payload.source !== 'rss' && payload.source !== 'none' && payload.source !== 'summary_cache') {
-    writes.push(writeKv(kv, kvKey, payload, ttl));
+  const isCacheableScorecard = action !== 'scorecard' || (Array.isArray(payload.scorecard) && payload.scorecard.length > 0);
+  const maxAge = isCacheableScorecard ? ttl : 15;
+  const response = jsonRes(payload, 200, maxAge);
+  const writes = [];
+
+  if (isCacheableScorecard) {
+    writes.push(cache.put(cacheKey, response.clone()));
   }
-  try { context.waitUntil(Promise.all(writes)); } catch (e) {}
+  if (kv && payload.source && payload.source !== 'rss' && payload.source !== 'none' && payload.source !== 'summary_cache' && isCacheableScorecard) {
+    writes.push(writeKv(kv, kvKey, payload, ttl));
+    if (action === 'matches' && Array.isArray(payload.matches) && payload.matches.length) {
+      writes.push(writeKv(kv, 'live:matches:latest', payload, 86400));
+    }
+  }
+  if (writes.length) {
+    try { context.waitUntil(Promise.all(writes)); } catch (e) {}
+  }
   return response;
 }
 // END OF API LIVE.JS
