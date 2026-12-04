@@ -245,14 +245,39 @@ async function fetchSquadCricApi(apiKey, id) {
 }
 
 // --- BACKUP 1: HIGHLIGHTLY ---
-function mapHighlightlyCategory(rawState) {
+function mapHighlightlyCategory(rawState, report = '') {
   const s = String(rawState || '').toLowerCase();
-  if (s.includes('live') || s.includes('in play') || s.includes('innings') || s.includes('break') || s.includes('lunch') || s.includes('tea') || s.includes('stumps')) {
+  const r = String(report || '').toLowerCase();
+
+  if (
+    s.includes('live') || s.includes('in play') || s.includes('innings') ||
+    s.includes('break') || s.includes('lunch') || s.includes('tea') ||
+    s.includes('stumps') || s.includes('drinks') || s.includes('timeout') ||
+    s.includes('delay') || s.includes('rain') || s.includes('interrupt') ||
+    s.includes('toss')
+  ) {
     return 'live';
   }
-  if (s.includes('not started') || s.includes('scheduled') || s.includes('upcoming') || s.includes('fixture')) {
+
+  if (
+    s.includes('not started') || s.includes('scheduled') ||
+    s.includes('upcoming') || s.includes('fixture') || s.includes('postponed')
+  ) {
     return 'upcoming';
   }
+
+  if (
+    s.includes('finished') || s.includes('complete') || s.includes('ended') ||
+    s.includes('cancel') || s.includes('abandon') ||
+    /\b(won by|match tied|match drawn|no result|abandoned|cancelled)\b/.test(r)
+  ) {
+    return 'recent';
+  }
+
+  if (/\b(need|needs|require|requires|trail|lead|chose to|elected to|opt to|day \d)\b/.test(r)) {
+    return 'live';
+  }
+
   return 'recent';
 }
 
@@ -289,7 +314,7 @@ async function fetchHubMatchesHighlightly(apiKey, kv) {
     const t1s = [stHome.score, stHome.info].filter(Boolean).join(' ') || (typeof m.homeScore === 'string' ? m.homeScore : '');
     const t2s = [stAway.score, stAway.info].filter(Boolean).join(' ') || (typeof m.awayScore === 'string' ? m.awayScore : '');
     const rawState = stateObj.description || stateObj.status || m.status || m.state || '';
-    const category = mapHighlightlyCategory(rawState);
+    const category = mapHighlightlyCategory(rawState, stateObj.report);
     return {
       id: m.id ?? m.matchId ?? ('hl_' + idx),
       name: `${t1} vs ${t2}`,
