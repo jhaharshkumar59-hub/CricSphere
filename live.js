@@ -572,6 +572,37 @@ function setSeriesSubTab(cat) {
   filterSeries();
 }
 
+function getSeriesTotalMatches(s) {
+  const raw = Number(s.matches) || 0;
+  const sum = (Number(s.t20) || 0) + (Number(s.odi) || 0) + (Number(s.test) || 0);
+  return Math.max(raw, sum);
+}
+
+function inferSeriesYear(s) {
+  const name = String(s.name || '');
+  const nowYear = new Date().getFullYear();
+
+  const rangeMatch = name.match(/\b(20\d{2})\s*[-/]\s*(\d{2}|\d{4})\b/);
+  if (rangeMatch) {
+    const y1 = Number(rangeMatch[1]);
+    const y2 = rangeMatch[2].length === 2
+      ? Number(String(y1).slice(0, 2) + rangeMatch[2])
+      : Number(rangeMatch[2]);
+    const startRaw = String(s.startDate || '').trim();
+    const probe = new Date(`${startRaw} ${y1}`);
+    if (!isNaN(probe.getTime()) && probe.getMonth() <= 5) {
+      return y2;
+    }
+    return y1;
+  }
+
+  const singleMatches = name.match(/\b(20\d{2})\b/g);
+  if (singleMatches && singleMatches.length) {
+    return Number(singleMatches[singleMatches.length - 1]);
+  }
+  return nowYear;
+}
+
 function parseSeriesDate(str, refYear, minMs) {
   if (!str) return null;
   const raw = String(str).trim();
@@ -596,8 +627,9 @@ function getSeriesCategory(s) {
   const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const todayEnd = todayStart + 86400000 - 1;
 
-  const startD = parseSeriesDate(s.startDate, now.getFullYear(), null);
-  const refYear = startD ? startD.getFullYear() : now.getFullYear();
+  const baseYear = inferSeriesYear(s);
+  const startD = parseSeriesDate(s.startDate, baseYear, null);
+  const refYear = startD ? startD.getFullYear() : baseYear;
   const endD = parseSeriesDate(s.endDate, refYear, startD ? startD.getTime() : null);
 
   if (endD && endD.getTime() < todayStart) return 'recent';
@@ -687,7 +719,7 @@ function filterSeries() {
   filtered.sort((a, b) => {
     const diff = getPopularityScore(b.name) - getPopularityScore(a.name);
     if (diff !== 0) return diff;
-    return (b.matches || 0) - (a.matches || 0);
+    return getSeriesTotalMatches(b) - getSeriesTotalMatches(a);
   });
 
   const listEl = document.getElementById('series-list');
@@ -696,23 +728,26 @@ function filterSeries() {
     return;
   }
 
-  listEl.innerHTML = filtered.map(s => `
-    <div class="card match-card" onclick="openSeriesPage('${escJsAttr(s.id)}', '${escJsAttr(s.name)}')">
-      <div style="font-weight:800;font-size:0.96rem;margin-bottom:5px;">
-        ${currentSeriesSubTab === 'live' ? '<span class="live-dot"></span>' : ''}${escHtml(s.name)}
+  listEl.innerHTML = filtered.map(s => {
+    const totalMatches = getSeriesTotalMatches(s);
+    return `
+      <div class="card match-card" onclick="openSeriesPage('${escJsAttr(s.id)}', '${escJsAttr(s.name)}')">
+        <div style="font-weight:800;font-size:0.96rem;margin-bottom:5px;">
+          ${currentSeriesSubTab === 'live' ? '<span class="live-dot"></span>' : ''}${escHtml(s.name)}
+        </div>
+        <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px;">
+          📅 ${escHtml(s.startDate)} to ${escHtml(s.endDate)}
+        </div>
+        <div>
+          ${s.t20 ? `<span class="meta-pill">${s.t20} T20</span>` : ''}
+          ${s.odi ? `<span class="meta-pill">${s.odi} ODI</span>` : ''}
+          ${s.test ? `<span class="meta-pill">${s.test} TEST</span>` : ''}
+          ${totalMatches > 0 ? `<span class="meta-pill">${totalMatches} ${totalMatches === 1 ? 'Match' : 'Matches'}</span>` : ''}
+        </div>
+        <div style="font-size:0.74rem;color:var(--accent);font-weight:700;margin-top:6px;">View Schedule & Points Table →</div>
       </div>
-      <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px;">
-        📅 ${escHtml(s.startDate)} to ${escHtml(s.endDate)}
-      </div>
-      <div>
-        ${s.t20 ? `<span class="meta-pill">${s.t20} T20</span>` : ''}
-        ${s.odi ? `<span class="meta-pill">${s.odi} ODI</span>` : ''}
-        ${s.test ? `<span class="meta-pill">${s.test} TEST</span>` : ''}
-        <span class="meta-pill">${s.matches} Matches</span>
-      </div>
-      <div style="font-size:0.74rem;color:var(--accent);font-weight:700;margin-top:6px;">View Schedule & Points Table →</div>
-    </div>
-  `).join('');
+    `;
+  }).join('');
 }
 
 function openSeriesPage(id, name) {
